@@ -76,11 +76,11 @@ def _axis_format(unit: Unit) -> dict[str, str]:
     if unit is Unit.PERCENT:
         return {"tickformat": ".0%"}
     if unit is Unit.CURRENCY:
-        return {"tickprefix": "$", "tickformat": "~s"}
+        return {"tickprefix": "$", "exponentformat": "B"}  # 5B, not SI's 5G
     if unit is Unit.PER_SHARE:
         return {"tickprefix": "$"}
     if unit is Unit.COUNT:
-        return {"tickformat": "~s"}
+        return {"exponentformat": "B"}
     if unit is Unit.MULTIPLE:
         return {"ticksuffix": "x"}
     return {}
