@@ -41,6 +41,19 @@ SHARESIGHT_CLIENT_SECRET=...
 
 Holdings sync automatically when they're more than 7 days old, or on demand with "Sync from Sharesight".
 
+### Wisesheets estimates (optional)
+
+Yahoo Finance's forecasts stop at next fiscal year. If you export longer-range estimates from
+[Wisesheets](https://wisesheets.io), point the app at the CSV in `.env`:
+
+```
+WISESHEETS_ESTIMATES_CSV=~/path/to/estimates_latest.csv
+```
+
+The Forecasts tab then uses it for the stocks it covers, with a switch back to Yahoo, and uses Yahoo for
+the rest. The layout is described in `src/stock_metrics/sources/wisesheets.py`. The file is only read, never
+copied: Wisesheets is a paid service, so keep its data out of this public repo.
+
 ## What's in the app
 
 | Tab | Metrics |
@@ -50,6 +63,7 @@ Holdings sync automatically when they're more than 7 days old, or on demand with
 | Valuation & Price Multiples | FY-end price, market cap, P/E, P/S, P/B, P/FCF, PEG, each with a historical average and ±1 std-dev band |
 | Dividends & Shareholder Returns | Dividend per share, yield, payout ratio, shares outstanding |
 | Balance Sheet & Financial Health | Current ratio, quick ratio, debt-to-equity, total debt, cash, equity |
+| Forecasts | Analysts' average, low and high revenue and EPS for this fiscal year and next, forward P/E, and share price targets |
 | Compare | Any two metrics on a dual-axis chart |
 | Data & Sources | Full table, CSV and Excel download, and every base figure linked to its SEC filing |
 
@@ -77,9 +91,12 @@ Overrides survive refreshes and show as `manual` in Data & Sources.
   their IFRS tags. Non-USD figures are converted to USD, and ADRs are shown per ADR, using the ratio table in
   `sources/prices.py`. The dashboard shows a note when either applies.
 - **Prices, splits and dividends** come from Yahoo Finance via `yfinance`.
+- **Forecasts** also come from Yahoo Finance, are cached for 1 day, and are kept apart from the reported
+  figures. EPS estimates are usually adjusted (non-GAAP), so they aren't comparable with the GAAP EPS in the
+  other tabs. Smaller companies may have none. Estimates in another currency are shown in that currency.
 - **Split adjustment**: per-share figures and share counts are adjusted for any split
   that happened after the filing they came from.
-- **Caching**: everything is cached in `data/stock_metrics.db` (SQLite) and refreshed after 7 days,
+- **Caching**: everything is cached in `data/stock_metrics.db` (SQLite) and refreshed after 7 days (forecasts: 1 day),
   or on demand with "Refresh data".
 - **Metric definitions** live in `src/stock_metrics/catalog.py`, and the formulas in
   `src/stock_metrics/metrics.py`. Meaningless ratios (for example P/E with negative EPS) show as N/M.
@@ -98,6 +115,8 @@ src/stock_metrics/
   store.py                    SQLite cache and manual overrides
   sources/edgar.py            SEC EDGAR client and XBRL tag mapping
   sources/prices.py           Yahoo Finance prices, splits, dividends
+  sources/forecasts.py        Yahoo Finance analyst estimates and price targets
+  sources/wisesheets.py       optional local Wisesheets estimates file
   sources/sharesight.py       Sharesight API client (read-only)
 tests/                        pytest suite (no network)
 docs/requirements.md          MVP requirements and decisions

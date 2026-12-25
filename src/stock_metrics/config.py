@@ -28,6 +28,7 @@ class Settings:
     cache_days: int
     sharesight_client_id: str | None = None
     sharesight_client_secret: str | None = None
+    wisesheets_path: Path | None = None  # local estimates export; None = not used
 
     @property
     def sharesight_configured(self) -> bool:
@@ -49,10 +50,12 @@ def get_settings() -> Settings:
     db = Path(os.environ.get("STOCK_METRICS_DB", "data/stock_metrics.db"))
     if not db.is_absolute():
         db = PROJECT_ROOT / db
+    wisesheets = os.environ.get("WISESHEETS_ESTIMATES_CSV", "").strip()
     return Settings(
         sec_user_agent=user_agent,
         db_path=db,
         cache_days=int(os.environ.get("STOCK_METRICS_CACHE_DAYS", "7")),
         sharesight_client_id=os.environ.get("SHARESIGHT_CLIENT_ID", "").strip() or None,
         sharesight_client_secret=os.environ.get("SHARESIGHT_CLIENT_SECRET", "").strip() or None,
+        wisesheets_path=Path(wisesheets).expanduser() if wisesheets else None,
     )

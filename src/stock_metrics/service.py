@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import io
+import logging
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -14,8 +15,10 @@ import requests
 
 from stock_metrics.config import Settings
 from stock_metrics.metrics import compute_metrics
-from stock_metrics.sources import edgar, prices
+from stock_metrics.sources import edgar, forecasts, prices, wisesheets
 from stock_metrics.store import FactRow, Store
+
+_log = logging.getLogger(__name__)
 
 PER_SHARE_CONCEPTS = {"eps_basic", "eps_diluted", "dps"}
 SHARE_COUNT_CONCEPTS = {
@@ -25,6 +28,7 @@ SHARE_COUNT_CONCEPTS = {
 }
 OVERRIDABLE_CONCEPTS = sorted({c.key for c in edgar.CONCEPTS} | {"price"})
 TICKER_LIST_MAX_AGE = timedelta(days=30)
+FORECAST_MAX_AGE = timedelta(days=1)  # targets and prices move faster than filings
 
 
 class TickerNotFoundError(LookupError):
@@ -49,6 +53,13 @@ class CompanyData:
     reporting_currency: str = "USD"  # currency in the filings (figures shown in USD)
     shares_per_listed_share: float = 1.0  # ADR ratio; 1 for ordinary listings
     annual_form: str = "10-K"  # 10-K, 20-F or 40-F
+
+
+@dataclass(frozen=True)
+class ForecastData:
+    forecasts: forecasts.Forecasts
+    fetched_at: datetime
+    stale: bool = False  # True when Yahoo couldn't be reached and this is an older copy
 
 
 def _fiscal_year_starts(period_ends: dict[int, date]) -> dict[int, date]:
@@ -262,12 +273,14 @@ class StockMetricsService:
         edgar_client: edgar.EdgarClient | None = None,
         price_fetcher: Callable[[str], prices.PriceHistory] = prices.fetch_price_history,
         fx_fetcher: Callable[[str], pd.Series] = prices.fetch_fx_history,
+        forecast_fetcher: Callable[[str], forecasts.Forecasts] = forecasts.fetch_forecasts,
     ) -> None:
         self.settings = settings
         self.store = Store(settings.db_path)
         self.edgar = edgar_client or edgar.EdgarClient(settings.sec_user_agent)
         self._fetch_prices = price_fetcher
         self._fetch_fx = fx_fetcher
+        self._fetch_forecasts = forecast_fetcher
 
     # --- ticker search ---
     def ticker_list(self) -> pd.DataFrame:
@@ -359,6 +372,55 @@ class StockMetricsService:
             ratio,
             annual_form,
         )
+
+    # --- analyst forecasts ---
+    def forecasts(self, ticker: str, force_refresh: bool = False) -> ForecastData:
+        """Analyst forecasts, cached for a day.
+
+        If Yahoo fails or returns nothing, an earlier copy is returned marked stale.
+        With no earlier copy, a failure raises and "nothing" is returned uncached.
+        """
+        ticker = ticker.upper()
+        saved = self.store.forecasts(ticker)
+        cached = ForecastData(forecasts.Forecasts.from_json(saved[1]), saved[0]) if saved else None
+        if (
+            cached is not None
+            and not force_refresh
+            and datetime.now(UTC) - cached.fetched_at <= FORECAST_MAX_AGE
+        ):
+            return cached
+        try:
+            fresh = self._fetch_forecasts(ticker)
+        except Exception:
+            if cached is None:
+                raise
+            _log.warning("Forecast refresh failed for %s; using cached copy", ticker, exc_info=True)
+            return replace(cached, stale=True)
+        if fresh.is_empty:
+            # yfinance turns some HTTP errors into empty results, so don't let one
+            # overwrite good data.
+            return (
+                replace(cached, stale=True)
+                if cached is not None
+                else ForecastData(fresh, datetime.now(UTC))
+            )
+        self.store.save_forecasts(ticker, fresh.to_json())
+        return ForecastData(fresh, datetime.now(UTC))
+
+    def wisesheets_estimates(
+        self, ticker: str, last_reported: int
+    ) -> tuple[wisesheets.WisesheetsEstimates | None, str]:
+        """(estimates for years after last_reported, problem). Both empty if there's nothing."""
+        path = self.settings.wisesheets_path
+        if path is None:
+            return None, ""
+        try:
+            found = wisesheets.read_estimates(path, ticker)
+        except FileNotFoundError:
+            return None, f"there is no file at {path}"
+        except (OSError, ValueError) as exc:
+            return None, f"{path} couldn't be read ({exc})"
+        return (found.after(last_reported) if found else None), ""
 
     # --- manual overrides ---
     def import_overrides_csv(self, data: bytes | str) -> int:

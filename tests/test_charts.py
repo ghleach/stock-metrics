@@ -57,3 +57,11 @@ def test_peer_chart_one_trace_per_company() -> None:
     assert list(fig.data[1].y) == [100.0, 90.0]
     bars = peer_chart({"AAA": a}, "revenue", chart_type="bar")
     assert bars.data[0].type == "bar"
+
+
+def test_money_and_share_axes_use_b_for_billions() -> None:
+    df = pd.DataFrame({"revenue": [5e9, 8e9], "shares_outstanding": [1e9, 2e9]}, index=[2024, 2025])
+    for key in ("revenue", "shares_outstanding"):
+        axis = metric_chart(df, key).layout.yaxis
+        assert axis.exponentformat == "B"
+        assert axis.tickformat is None  # d3's "~s" would print 5G

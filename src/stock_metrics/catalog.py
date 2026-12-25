@@ -268,3 +268,15 @@ METRICS_BY_KEY: dict[str, MetricDef] = {m.key: m for m in METRICS}
 
 def metrics_for_tab(tab: Tab) -> list[MetricDef]:
     return [m for m in METRICS if m.tab == tab]
+
+
+# Analyst forecasts are point-in-time opinions, not a yearly series, so they sit
+# outside METRICS (which drives the charts, compare view, table and exports).
+FORECAST_DEFINITIONS: dict[str, str] = {
+    "revenue": "Average of analysts' revenue estimates for the fiscal year.",
+    "eps": "Average of analysts' EPS estimates. Usually adjusted (non-GAAP), so it can be well "
+    "above the GAAP EPS in the other tabs.",
+    "forward_pe": "Share price / estimated EPS for the fiscal year. N/M when a loss is forecast, "
+    "or when the estimate isn't in the share price's currency.",
+    "price_target": "Average of analysts' share price targets, usually for 12 months ahead.",
+}

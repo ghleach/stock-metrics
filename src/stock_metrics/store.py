@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS overrides (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (ticker, concept, fiscal_year)
 );
+CREATE TABLE IF NOT EXISTS forecasts (
+    ticker TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL,
+    payload TEXT NOT NULL       -- JSON; analyst estimates, never mixed with facts
+);
 CREATE TABLE IF NOT EXISTS sharesight_portfolios (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -231,6 +236,23 @@ class Store:
                 conn,
                 params=(ticker,),
             )
+
+    # --- analyst forecasts ---
+    def save_forecasts(self, ticker: str, payload: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO forecasts (ticker, fetched_at, payload) VALUES (?, ?, ?) "
+                "ON CONFLICT(ticker) DO UPDATE SET fetched_at = excluded.fetched_at, "
+                "payload = excluded.payload",
+                (ticker, utcnow(), payload),
+            )
+
+    def forecasts(self, ticker: str) -> tuple[datetime, str] | None:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT fetched_at, payload FROM forecasts WHERE ticker = ?", (ticker,)
+            ).fetchone()
+        return (datetime.fromisoformat(row[0]), str(row[1])) if row else None
 
     # --- overrides ---
     def upsert_overrides(self, rows: Iterable[tuple[str, str, int, float, str | None]]) -> int:
