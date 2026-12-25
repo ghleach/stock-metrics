@@ -41,6 +41,7 @@ from stock_metrics.service import (
     StockMetricsService,
     TickerNotFoundError,
 )
+from stock_metrics.sources.forecasts import Forecasts
 from stock_metrics.sources.sharesight import SharesightAuthError
 
 st.set_page_config(page_title="Stock Metrics", page_icon="📈", layout="wide")
@@ -131,31 +132,57 @@ def render_snapshot(company: CompanyData) -> None:
 def render_forecasts(company: CompanyData, revenue: pd.Series, refresh_token: int) -> None:
     with st.spinner("Loading analyst forecasts…"):
         result, error = load_forecasts(company.ticker, refresh_token)
+    f = result.forecasts if result else Forecasts()
+    reported = [int(y) for y in company.metrics.index if int(y) < TTM_FISCAL_YEAR]
+    ws, problem = get_service().wisesheets_estimates(company.ticker, max(reported, default=0))
+    if problem:
+        st.warning(f"Wisesheets estimates aren't available: {problem}. Showing Yahoo Finance.")
     if result is None:
         st.warning(
             f"Couldn't load forecasts from Yahoo Finance: {error}. "
             "Click **Refresh data** in the sidebar to try again."
         )
-        return
-    f = result.forecasts
-    if f.is_empty:
+        if ws is None:
+            return
+    elif f.is_empty and ws is None:
         st.info(
             f"Yahoo Finance returned no analyst forecasts for {company.ticker}. "
             "This is common for smaller companies."
         )
         return
 
-    st.caption(
-        f"Analysts' opinions, not reported results · Yahoo Finance, fetched "
-        f"{result.fetched_at:%d %b %Y %H:%M} UTC"
-    )
-    if result.stale:
-        st.warning("Yahoo Finance returned nothing new, so these are the last saved forecasts.")
+    if ws is not None and f.has_estimates:
+        source = st.segmented_control(
+            "Estimates from",
+            ["Wisesheets", "Yahoo Finance"],
+            default="Wisesheets",
+            key="forecast-source",
+            help="Wisesheets looks further ahead. Price targets always come from Yahoo Finance.",
+        )
+        if source == "Yahoo Finance":
+            ws = None
+    if ws is not None:
+        f = ws.merged_into(f)
+
+    sources = [f"Wisesheets estimates as of {ws.as_of}"] if ws is not None else []
+    if result is not None:
+        sources.append(f"Yahoo Finance, fetched {result.fetched_at:%d %b %Y %H:%M} UTC")
+    st.caption(" · ".join(["Analysts' opinions, not reported results", *sources]))
+    if result is not None and result.stale:
+        st.warning("Yahoo Finance returned nothing new, so these are its last saved forecasts.")
+    if ws is not None and not ws.confirmed:
+        st.warning(
+            "Wisesheets' figures couldn't be matched to this company's reported revenue. The "
+            "fiscal years could be one year out and the currency isn't known, so there is no "
+            "forward P/E or chart."
+        )
 
     if f.has_estimates:
         st.subheader("Revenue and EPS estimates")
         years = [y for y in f.years if y.revenue is not None or y.eps is not None]
-        for col, y in zip(st.columns(len(years)), years, strict=True):
+        # At most two years to a row, so the figures aren't cut off.
+        cols = [c for _ in range(0, len(years), 2) for c in st.columns(min(len(years), 2))]
+        for col, y in zip(cols, years, strict=False):
             with col:
                 st.markdown(f"**{estimate_label(y)}**")
                 c1, c2, c3 = st.columns(3)
@@ -179,10 +206,19 @@ def render_forecasts(company: CompanyData, revenue: pd.Series, refresh_token: in
                     format_value(pe, Unit.MULTIPLE),
                     help=FORECAST_DEFINITIONS["forward_pe"],
                 )
+        basis = (
+            "Wisesheets doesn't say whether its EPS estimates are GAAP or **adjusted** (non-GAAP)"
+            if ws is not None
+            else "EPS estimates are usually **adjusted** (non-GAAP)"
+        )
+        prior = (
+            "compares each year with the estimate for the year before"
+            if ws is not None
+            else "uses Yahoo's own prior-year figure"
+        )
         st.info(
-            "EPS estimates are usually **adjusted** (non-GAAP), so don't compare them, or the "
-            "forward P/E, directly with the GAAP EPS and P/E in the other tabs. The YoY change "
-            "uses Yahoo's own prior-year figure."
+            f"{basis}, so don't compare them, or the forward P/E, directly with the GAAP EPS and "
+            f"P/E in the other tabs. The YoY change {prior}."
         )
         if f.revenue_currency == "USD":
             st.markdown("**Revenue: reported and forecast**")

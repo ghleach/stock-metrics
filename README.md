@@ -41,6 +41,19 @@ SHARESIGHT_CLIENT_SECRET=...
 
 Holdings sync automatically when they're more than 7 days old, or on demand with "Sync from Sharesight".
 
+### Wisesheets estimates (optional)
+
+Yahoo Finance's forecasts stop at next fiscal year. If you export longer-range estimates from
+[Wisesheets](https://wisesheets.io), point the app at the CSV in `.env`:
+
+```
+WISESHEETS_ESTIMATES_CSV=~/path/to/estimates_latest.csv
+```
+
+The Forecasts tab then uses it for the stocks it covers, with a switch back to Yahoo, and uses Yahoo for
+the rest. The layout is described in `src/stock_metrics/sources/wisesheets.py`. The file is only read, never
+copied: Wisesheets is a paid service, so keep its data out of this public repo.
+
 ## What's in the app
 
 | Tab | Metrics |
@@ -103,6 +116,7 @@ src/stock_metrics/
   sources/edgar.py            SEC EDGAR client and XBRL tag mapping
   sources/prices.py           Yahoo Finance prices, splits, dividends
   sources/forecasts.py        Yahoo Finance analyst estimates and price targets
+  sources/wisesheets.py       optional local Wisesheets estimates file
   sources/sharesight.py       Sharesight API client (read-only)
 tests/                        pytest suite (no network)
 docs/requirements.md          MVP requirements and decisions

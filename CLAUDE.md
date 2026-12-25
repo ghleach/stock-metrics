@@ -42,6 +42,9 @@ side-effect free. Metric definitions belong in `catalog.py`.
 - **Forecasts:** analyst estimates (`sources/forecasts.py`) live in their own table and never
   enter `facts` or `METRICS`. EPS estimates are usually non-GAAP: compare them only with Yahoo's
   `yearAgoEps`, never with SEC EPS.
+- **Wisesheets:** the optional estimates CSV is paid data. Read it from
+  `WISESHEETS_ESTIMATES_CSV`; never commit it, cache it or use its figures in tests. When its
+  `fiscal_year_check` isn't "matched", show no currency, forward P/E or chart.
 - **Capex:** take `abs()` before subtracting from operating cash flow (companies tag
   the sign differently).
 - **ROIC:** invested capital ≤ 0 is masked, so the result shows N/M rather than a

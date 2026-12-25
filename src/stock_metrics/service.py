@@ -15,7 +15,7 @@ import requests
 
 from stock_metrics.config import Settings
 from stock_metrics.metrics import compute_metrics
-from stock_metrics.sources import edgar, forecasts, prices
+from stock_metrics.sources import edgar, forecasts, prices, wisesheets
 from stock_metrics.store import FactRow, Store
 
 _log = logging.getLogger(__name__)
@@ -406,6 +406,21 @@ class StockMetricsService:
             )
         self.store.save_forecasts(ticker, fresh.to_json())
         return ForecastData(fresh, datetime.now(UTC))
+
+    def wisesheets_estimates(
+        self, ticker: str, last_reported: int
+    ) -> tuple[wisesheets.WisesheetsEstimates | None, str]:
+        """(estimates for years after last_reported, problem). Both empty if there's nothing."""
+        path = self.settings.wisesheets_path
+        if path is None:
+            return None, ""
+        try:
+            found = wisesheets.read_estimates(path, ticker)
+        except FileNotFoundError:
+            return None, f"there is no file at {path}"
+        except (OSError, ValueError) as exc:
+            return None, f"{path} couldn't be read ({exc})"
+        return (found.after(last_reported) if found else None), ""
 
     # --- manual overrides ---
     def import_overrides_csv(self, data: bytes | str) -> int:

@@ -26,7 +26,7 @@ for the MVP. Guiding principles: **cheap, simple, quick**, and built to grow.
 | Financial data | SEC EDGAR XBRL company facts. Free, official, and traceable to filings. |
 | Prices / splits / dividends | Yahoo Finance via yfinance. Free. |
 | Forecasts | Yahoo Finance via yfinance, cached 1 day. Shown separately from reported figures. |
-| Paid data | None. FMP/Alpha Vantage only if a later phase needs them. |
+| Paid data | None required. A local Wisesheets estimates file is optional. FMP/Alpha Vantage only if a later phase needs them. |
 | Storage | SQLite file in `data/`. |
 | UI | Streamlit + Plotly. Core logic sits in `stock_metrics`, so an API or React front end can be added later without a rewrite. |
 | Refresh | Fetched on first view, cached 7 days, plus a manual "Refresh data" button. |
