@@ -10,7 +10,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from stock_metrics.catalog import METRICS_BY_KEY, MetricDef, Unit
-from stock_metrics.metrics import TTM_FISCAL_YEAR, drop_ttm, series_cagr, yoy_growth
+from stock_metrics.metrics import TTM_FISCAL_YEAR, drop_ttm, growth, series_cagr, yoy_growth
+from stock_metrics.sources.forecasts import Forecasts, YearEstimate
 
 # Colour-blind-safe categorical palette (Okabe-Ito order, minus yellow).
 PALETTE = ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9"]
@@ -341,3 +342,129 @@ def formatted_table(data: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
         rows[METRICS_BY_KEY[key].label] = [format_value(v, unit) for v in data[key].tolist()]
     table = pd.DataFrame(rows, index=[_fy_label(int(y)) for y in data.index]).T
     return table.replace({np.nan: "N/M"})
+
+
+def estimate_label(year: YearEstimate) -> str:
+    """'FY2027 (est.)', or a relative name when Yahoo gives no fiscal-year end."""
+    if year.fiscal_year is not None:
+        return f"FY{year.fiscal_year} (est.)"
+    return "This fiscal year (est.)" if year.period == "0y" else "Next fiscal year (est.)"
+
+
+def format_money(v: float | None, unit: Unit, currency: str | None) -> str:
+    """format_value, with the currency code in place of $ for non-USD amounts."""
+    text = format_value(v, unit)
+    if currency == "USD" or text == "N/M":
+        return text
+    return text.replace("$", f"{currency} " if currency else "")
+
+
+def revenue_forecast_chart(revenue: pd.Series, years: tuple[YearEstimate, ...]) -> go.Figure:
+    """Reported annual revenue, then analysts' average with a low-high range.
+
+    A year that has been reported is never shown as an estimate too.
+    """
+    actual = drop_ttm(revenue).dropna()
+    last_actual = int(actual.index[-1]) if not actual.empty else 0
+    ahead = [
+        y
+        for y in years
+        if y.revenue is not None and y.fiscal_year is not None and y.fiscal_year > last_actual
+    ]
+    fig = go.Figure()
+    fig.add_bar(
+        x=[str(fy) for fy in actual.index],
+        y=actual,
+        name="Reported",
+        marker_color=PALETTE[0],
+        customdata=_hover_text(actual, Unit.CURRENCY),
+        hovertemplate="%{customdata}<extra></extra>",
+    )
+    if ahead:
+        estimates = [y.revenue or 0.0 for y in ahead]
+        # A missing bound collapses to the average, so no range is drawn on that side.
+        highs = [
+            e if y.revenue_high is None else y.revenue_high
+            for y, e in zip(ahead, estimates, strict=True)
+        ]
+        lows = [
+            e if y.revenue_low is None else y.revenue_low
+            for y, e in zip(ahead, estimates, strict=True)
+        ]
+        fig.add_bar(
+            x=[str(y.fiscal_year) for y in ahead],
+            y=estimates,
+            name="Analyst average (line: low to high)",
+            marker={
+                "color": "rgba(0,114,178,0.35)",
+                "line": {"color": PALETTE[0], "width": 1.5},
+                "pattern": {"shape": "/", "fgcolor": PALETTE[0], "size": 6},
+            },
+            error_y={
+                "type": "data",
+                "symmetric": False,
+                "array": [max(h - e, 0.0) for h, e in zip(highs, estimates, strict=True)],
+                "arrayminus": [max(e - lo, 0.0) for lo, e in zip(lows, estimates, strict=True)],
+                "color": "#808080",
+                "thickness": 1.5,
+            },
+            customdata=[
+                f"{format_value(e, Unit.CURRENCY)} est. "
+                f"(low {format_value(lo, Unit.CURRENCY)}, high {format_value(h, Unit.CURRENCY)})"
+                for e, lo, h in zip(estimates, lows, highs, strict=True)
+            ],
+            hovertemplate="%{customdata}<extra></extra>",
+        )
+    fig.update_yaxes(**_axis_format(Unit.CURRENCY))
+    fig.update_layout(barmode="overlay")
+    return _layout(fig)
+
+
+def price_target_chart(f: Forecasts) -> go.Figure:
+    """Analysts' low-to-high target range, with the average target and the current price."""
+    currency = f.price_currency
+    fig = go.Figure()
+    if f.target_low is not None and f.target_high is not None:
+        fig.add_scatter(
+            x=[f.target_low, f.target_high],
+            y=["Target", "Target"],
+            mode="lines+markers+text",
+            name="Low to high target",
+            line={"color": "rgba(128,128,128,0.5)", "width": 6},
+            marker={"color": "#808080", "size": 10},
+            text=[
+                f"Low {format_money(f.target_low, Unit.PER_SHARE, currency)}",
+                f"High {format_money(f.target_high, Unit.PER_SHARE, currency)}",
+            ],
+            textposition="bottom center",
+            hoverinfo="skip",
+        )
+    points = [
+        ("Average target", f.target_mean, PALETTE[0], "diamond"),
+        ("Share price", f.price, PALETTE[1], "circle"),
+    ]
+    for name, value, color, symbol in points:
+        if value is None:
+            continue
+        text = format_money(value, Unit.PER_SHARE, currency)
+        if value is f.target_mean and f.price is not None:
+            text += f" ({format_pct(growth(value, f.price))} vs price)"
+        fig.add_scatter(
+            x=[value],
+            y=["Target"],
+            mode="markers",
+            name=name,
+            marker={"color": color, "size": 16, "symbol": symbol},
+            hovertemplate=f"{name}: {text}<extra></extra>",
+        )
+    _layout(fig, height=200)
+    fig.update_layout(
+        hovermode="closest",
+        xaxis={
+            "type": "linear",
+            "tickprefix": "$" if currency == "USD" else "",
+            "gridcolor": "rgba(128,128,128,0.2)",
+        },
+    )
+    fig.update_yaxes(visible=False)
+    return fig

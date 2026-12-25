@@ -14,6 +14,7 @@ for the MVP. Guiding principles: **cheap, simple, quick**, and built to grow.
 | Five tabbed metric views, a compare view, data and sources | |
 | Peer comparison (v1.1): up to 4 companies, raw or indexed | |
 | CSV and Excel export, PNG chart download | |
+| Analyst forecasts: this fiscal year and next, price targets | Forecast history and accuracy |
 | Manual corrections via CSV upload | Audit history of corrections |
 | Sharesight portfolio sync (v1.2): read-only, Portfolio page | |
 | | Moving averages, daily valuation bands |
@@ -24,6 +25,7 @@ for the MVP. Guiding principles: **cheap, simple, quick**, and built to grow.
 |---|---|
 | Financial data | SEC EDGAR XBRL company facts. Free, official, and traceable to filings. |
 | Prices / splits / dividends | Yahoo Finance via yfinance. Free. |
+| Forecasts | Yahoo Finance via yfinance, cached 1 day. Shown separately from reported figures. |
 | Paid data | None. FMP/Alpha Vantage only if a later phase needs them. |
 | Storage | SQLite file in `data/`. |
 | UI | Streamlit + Plotly. Core logic sits in `stock_metrics`, so an API or React front end can be added later without a rewrite. |
@@ -49,6 +51,7 @@ for the MVP. Guiding principles: **cheap, simple, quick**, and built to grow.
 | PEG | P/E / (3-year diluted EPS CAGR × 100). N/M if growth ≤ 0. |
 | Dividend per share | SEC "declared" (or "cash paid") per share. Otherwise Yahoo dividends with ex-dates in the FY. |
 | Dividend yield / payout | DPS / FY-end price. DPS / diluted EPS. |
+| Forward P/E | Latest price / average estimated EPS (usually non-GAAP). N/M if EPS ≤ 0 or the currencies differ. |
 | Total debt | LT debt incl. current portion + short-term borrowings (or commercial paper if no short-term borrowings are tagged, to avoid double counting). |
 | D/E | Total debt / equity. N/M if equity ≤ 0. |
 | Current / quick ratio | Current assets / current liabilities. (Cash + current marketable securities + receivables) / current liabilities. |

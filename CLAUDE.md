@@ -39,6 +39,9 @@ side-effect free. Metric definitions belong in `catalog.py`.
 - **SEC fair access:** keep the 0.11 s sleep before every EDGAR request (≤10/s), and
   always send `SEC_USER_AGENT` (from `.env`).
 - **yfinance:** always pass `timeout=30`.
+- **Forecasts:** analyst estimates (`sources/forecasts.py`) live in their own table and never
+  enter `facts` or `METRICS`. EPS estimates are usually non-GAAP: compare them only with Yahoo's
+  `yearAgoEps`, never with SEC EPS.
 - **Capex:** take `abs()` before subtracting from operating cash flow (companies tag
   the sign differently).
 - **ROIC:** invested capital ≤ 0 is masked, so the result shows N/M rather than a

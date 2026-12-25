@@ -5,10 +5,19 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from stock_metrics.catalog import METRICS, METRICS_BY_KEY, Tab, metrics_for_tab
+from stock_metrics.catalog import (
+    FORECAST_DEFINITIONS,
+    METRICS,
+    METRICS_BY_KEY,
+    Tab,
+    Unit,
+    metrics_for_tab,
+)
 from stock_metrics.charts import (
     _fy_label,
     dual_axis_chart,
+    estimate_label,
+    format_money,
     format_pct,
     format_value,
     formatted_table,
@@ -16,16 +25,19 @@ from stock_metrics.charts import (
     margin_overlay_chart,
     metric_chart,
     peer_chart,
+    price_target_chart,
+    revenue_forecast_chart,
     subtitle,
     window,
 )
 from stock_metrics.config import ConfigError, get_settings
 from stock_metrics.export import metrics_workbook
-from stock_metrics.metrics import TTM_FISCAL_YEAR, yoy_growth
+from stock_metrics.metrics import TTM_FISCAL_YEAR, forward_pe, growth, yoy_growth
 from stock_metrics.portfolio import PortfolioService, snapshot_row
 from stock_metrics.service import (
     OVERRIDABLE_CONCEPTS,
     CompanyData,
+    ForecastData,
     StockMetricsService,
     TickerNotFoundError,
 )
@@ -56,6 +68,16 @@ def load_tickers() -> pd.DataFrame:
 def load_company(ticker: str, refresh_token: int) -> CompanyData:
     # refresh_token changes when the user clicks "Refresh data", busting the cache.
     return get_service().company(ticker, force_refresh=refresh_token > 0)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_forecasts(ticker: str, refresh_token: int) -> tuple[ForecastData | None, str]:
+    # Returns (data, error). A failure is cached too, so an unreachable Yahoo doesn't
+    # slow down every click; "Refresh data" tries again.
+    try:
+        return get_service().forecasts(ticker, force_refresh=refresh_token > 0), ""
+    except Exception as exc:  # forecasts are optional: never break the dashboard
+        return None, str(exc) or type(exc).__name__
 
 
 def chart(fig: object, key: str) -> None:
@@ -104,6 +126,127 @@ def render_snapshot(company: CompanyData) -> None:
             g = yoy_growth(m[key]).iloc[-1]
             delta = f"{format_pct(g)} YoY" if pd.notna(g) else None
         col.metric(label, format_value(latest[key], unit), delta)
+
+
+def render_forecasts(company: CompanyData, revenue: pd.Series, refresh_token: int) -> None:
+    with st.spinner("Loading analyst forecasts…"):
+        result, error = load_forecasts(company.ticker, refresh_token)
+    if result is None:
+        st.warning(
+            f"Couldn't load forecasts from Yahoo Finance: {error}. "
+            "Click **Refresh data** in the sidebar to try again."
+        )
+        return
+    f = result.forecasts
+    if f.is_empty:
+        st.info(
+            f"Yahoo Finance returned no analyst forecasts for {company.ticker}. "
+            "This is common for smaller companies."
+        )
+        return
+
+    st.caption(
+        f"Analysts' opinions, not reported results · Yahoo Finance, fetched "
+        f"{result.fetched_at:%d %b %Y %H:%M} UTC"
+    )
+    if result.stale:
+        st.warning("Yahoo Finance returned nothing new, so these are the last saved forecasts.")
+
+    if f.has_estimates:
+        st.subheader("Revenue and EPS estimates")
+        years = [y for y in f.years if y.revenue is not None or y.eps is not None]
+        for col, y in zip(st.columns(len(years)), years, strict=True):
+            with col:
+                st.markdown(f"**{estimate_label(y)}**")
+                c1, c2, c3 = st.columns(3)
+                rev_growth = growth(y.revenue, y.revenue_year_ago)
+                eps_growth = growth(y.eps, y.eps_year_ago)
+                c1.metric(
+                    "Revenue",
+                    format_money(y.revenue, Unit.CURRENCY, f.revenue_currency),
+                    f"{format_pct(rev_growth)} YoY" if pd.notna(rev_growth) else None,
+                    help=FORECAST_DEFINITIONS["revenue"],
+                )
+                c2.metric(
+                    "EPS",
+                    format_money(y.eps, Unit.PER_SHARE, f.eps_currency),
+                    f"{format_pct(eps_growth)} YoY" if pd.notna(eps_growth) else None,
+                    help=FORECAST_DEFINITIONS["eps"],
+                )
+                pe = forward_pe(f.price, y.eps, f.price_currency, f.eps_currency)
+                c3.metric(
+                    "Forward P/E",
+                    format_value(pe, Unit.MULTIPLE),
+                    help=FORECAST_DEFINITIONS["forward_pe"],
+                )
+        st.info(
+            "EPS estimates are usually **adjusted** (non-GAAP), so don't compare them, or the "
+            "forward P/E, directly with the GAAP EPS and P/E in the other tabs. The YoY change "
+            "uses Yahoo's own prior-year figure."
+        )
+        if f.revenue_currency == "USD":
+            st.markdown("**Revenue: reported and forecast**")
+            chart(revenue_forecast_chart(revenue, f.years), key="forecast-revenue")
+        elif f.revenue_currency:
+            st.caption(
+                f"Estimates are in {f.revenue_currency}, so they aren't charted against the "
+                "USD history."
+            )
+        rows = [
+            {
+                "Fiscal year": estimate_label(y),
+                "Estimate": name,
+                "Low": format_money(low, unit, currency),
+                "Average": format_money(avg, unit, currency),
+                "High": format_money(high, unit, currency),
+                "Prior year": format_money(prior, unit, currency),
+                "Analysts": analysts,
+            }
+            for y in years
+            for name, unit, currency, low, avg, high, prior, analysts in (
+                (
+                    "Revenue",
+                    Unit.CURRENCY,
+                    f.revenue_currency,
+                    y.revenue_low,
+                    y.revenue,
+                    y.revenue_high,
+                    y.revenue_year_ago,
+                    y.revenue_analysts,
+                ),
+                (
+                    "EPS",
+                    Unit.PER_SHARE,
+                    f.eps_currency,
+                    y.eps_low,
+                    y.eps,
+                    y.eps_high,
+                    y.eps_year_ago,
+                    y.eps_analysts,
+                ),
+            )
+        ]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    else:
+        st.info("Yahoo Finance has price targets for this company but no revenue or EPS estimates.")
+
+    st.subheader("Price targets")
+    if f.target_mean is None:
+        st.info("Yahoo Finance has no analyst price targets for this company.")
+        return
+    upside = growth(f.target_mean, f.price)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Share price", format_money(f.price, Unit.PER_SHARE, f.price_currency))
+    c2.metric(
+        "Average target",
+        format_money(f.target_mean, Unit.PER_SHARE, f.price_currency),
+        f"{format_pct(upside)} vs price" if pd.notna(upside) else None,
+        help=FORECAST_DEFINITIONS["price_target"],
+    )
+    c3.metric("Median target", format_money(f.target_median, Unit.PER_SHARE, f.price_currency))
+    if f.target_analysts:
+        st.caption(f"Based on {f.target_analysts} analyst(s).")
+    chart(price_target_chart(f), key="forecast-targets")
 
 
 def render_sources(company: CompanyData) -> None:
@@ -244,7 +387,7 @@ def page_dashboard(service: StockMetricsService) -> None:
     data = window(company.metrics, TIMEFRAMES[timeframe or "10Y"])
     chart_type = (chart_choice or "Auto").lower()
 
-    tab_labels = [t.value for t in Tab] + ["Compare", "Data & Sources"]
+    tab_labels = [t.value for t in Tab] + ["Forecasts", "Compare", "Data & Sources"]
     tabs = st.tabs(tab_labels)
     for tab_enum, tab in zip(Tab, tabs, strict=False):
         with tab:
@@ -298,6 +441,12 @@ def page_dashboard(service: StockMetricsService) -> None:
             "Manual overrides are marked as source 'manual'."
         )
         render_sources(company)
+
+    # Last, so a slow Yahoo response doesn't hold up the other tabs.
+    with tabs[-3]:
+        render_forecasts(
+            company, data["revenue"], st.session_state.get("refresh", {}).get(ticker, 0)
+        )
 
 
 PEER_SNAPSHOT = ["revenue", "net_margin", "roic", "pe", "dividend_yield", "debt_to_equity"]

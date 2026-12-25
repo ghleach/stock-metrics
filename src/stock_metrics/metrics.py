@@ -44,6 +44,27 @@ def cagr(start: float, end: float, years: float) -> float:
     return float((end / start) ** (1.0 / years) - 1.0)
 
 
+def growth(new: float | None, old: float | None) -> float:
+    """Change from old to new. Uses |old|, like yoy_growth; NaN if either is missing or old is 0."""
+    if new is None or old is None or old == 0:
+        return float("nan")
+    return (new - old) / abs(old)
+
+
+def forward_pe(
+    price: float | None,
+    eps: float | None,
+    price_currency: str | None,
+    eps_currency: str | None,
+) -> float:
+    """Price / estimated EPS. NaN for a forecast loss or when the currencies aren't the same."""
+    if price is None or eps is None or eps <= 0:
+        return float("nan")
+    if price_currency is None or price_currency != eps_currency:
+        return float("nan")
+    return price / eps
+
+
 def yoy_growth(s: pd.Series) -> pd.Series:
     """Year-over-year change. Uses |previous| so growth from a loss reads sensibly."""
     prev = s.shift(1)
